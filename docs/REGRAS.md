@@ -1,0 +1,130 @@
+# Regras operacionais implementadas
+
+Cada regra existe em **um único lugar** no código. Entre parênteses está o arquivo responsável.
+
+## Endereços (`frontend/js/domain/physical.js`)
+- O formato é `RR.PP.AA` (rua, posição, altura), com zeros à esquerda preservados. Entradas como `3.21.5` ou `03-21-05` são normalizadas para `03.21.05`.
+- As alturas vão de `00` a `06`. Altura acima de 06 é erro de importação.
+- A **Rua 07** fica fora das consultas, mapas, ocupação, estoque operacional e contagem de vazios. Os registros continuam guardados internamente e nos backups.
+- **Mapa do pulmão** (início e fim de cada rua, lado ímpar e lado par):
+
+  | Rua | Lado ímpar | Lado par | Altura inicial |
+  |---|---|---|---|
+  | 01 | 01.01.01 a 01.51.01 | 01.02.01 a 01.52.04 | 01 |
+  | 02 | 02.01.00 a 02.51.04 | 02.02.00 a 02.52.04 | 00 |
+  | 03 | 03.01.00 a 03.51.04 | 03.02.00 a 03.38.00 | 00 |
+  | 04 | 04.01.00 a 04.37.00 | 04.02.00 a 04.40.00 | 00 |
+  | 05 | 05.01.01 a 05.39.01 | 05.02.01 a 05.40.01 | 01 |
+  | 06 | 06.01.01 a 06.39.01 | 06.02.01 a 06.40.01 | 01 |
+
+  Todas as posições vão até a altura 06. São 1.672 endereços no total.
+- **Posições que começam na altura 04** (só existem 04, 05 e 06): Rua 01: 50 e 52 · Rua 02: 49, 50, 51 e 52 · Rua 03: 49 e 51 (ímpar), 22 e 24 (par) · Rua 04: 21 a 24 · Rua 05: 21 a 24 · Rua 06: 21 e 23. No mapa, as alturas que não existem ficam em branco e nunca contam como vaga ou destino.
+- Registro com endereço fora do mapa é guardado, mas não aparece nas consultas. A revisão da importação avisa quando isso acontece.
+
+## Palete fechado (`frontend/js/domain/analysis.js`)
+- **Palete fechado** é um endereço com **um único produto** (um código) com saldo. O mapa mostra “Palete fech.” e o ícone ▣ em azul mais escuro; a janela do endereço também informa.
+- Filtros: mapa do pulmão (“Somente palete fechado” e “Palete fechado em altura irregular”), Produtos e Alertas e sugestões (“Somente palete fechado”).
+- **Palete fechado em altura irregular**: sequência 1 em 05/06 ou sequência 5+ abaixo da altura permitida, num palete fechado.
+
+## Vazios (`frontend/js/domain/analysis.js`)
+- Um endereço do mapa é **vazio** quando, no último relatório aplicado, não tem nenhum registro com saldo. Linhas com saldo zero não esvaziam um endereço que tem outro produto com saldo.
+- A contagem é por **endereço distinto**. A Rua 07 fica de fora. A página de vazios mostra um mapa só com os endereços vazios.
+- Categorias: **área de controlados**, **endereço fixo** e **demais**. A soma das três é igual ao total. Um endereço fixo dentro da área de controlados conta como *controlados*.
+- Antes da primeira importação, nenhum endereço é tratado como vazio.
+
+## Controlados
+- **Área de controlados** (endereço): Rua 03, lados ímpar e par, alturas 02 a 06, respeitando as exceções físicas (49, 51, 22 e 24 só têm 04 a 06).
+- **Produto controlado** (classificação): código incluído no cadastro *Controlados → Produtos classificados como controlados*, código da aba **CONTROLADO** do cadastro fixo (quando a opção é marcada na importação), ou coluna Grupo/Controlado do relatório com o valor “CONTROLADO(S)”. **A classificação nunca é deduzida da localização.**
+- Um produto controlado com saldo fora da área gera um aviso próprio. O próprio endereço fixo do produto não gera esse aviso.
+
+## Sequência
+- Vale a sequência informada na planilha. Ela **não é recalculada** por validade, quantidade ou lote. Precisa ser um inteiro positivo; ausente ou inválida é erro de importação e nunca vira 1.
+- **Alturas permitidas por sequência**:
+
+  | Sequência | Produtos em geral | Controlados |
+  |---|---|---|
+  | 1 | não pode ficar em 05 e 06 | não pode ficar em 05 e 06 |
+  | 2 | qualquer altura | qualquer altura |
+  | 3 e 4 | da altura 03 em diante | qualquer altura |
+  | 5 | da altura 04 em diante | qualquer altura |
+  | 6 ou mais | somente 05 e 06 | qualquer altura |
+
+- **Alerta de sequência**: somente sequência 5 ou maior, com saldo, na altura 04 ou abaixo e fora da altura permitida (sequência 5 em 00–03; 6 ou mais em 00–04). Produtos controlados não geram esse alerta.
+- **Sequência 1 em altura irregular** (05 e 06) também é **alerta**: o endereço aparece como irregular no mapa e na lista de alertas. Tem tabela própria na página de sequência e indicador no Dashboard, e aparece nas sugestões com prioridade máxima. As outras regras da tabela orientam os destinos sugeridos.
+- Arquivo sem coluna de sequência (ex.: PDF do WMS): a sequência fica “sem sequência”. A revisão exige complementar na grade ou confirmar a aplicação sem ela.
+
+## Endereços fixos
+- Colunas: **CODIGO/COD** (código), **DESCRIÇÃO** (nome) e **ENDEREÇO.FIXO/END FIXO** (endereço fixo do *pulmão*), além de Obs, opcional. A coluna END.FLOWRACK do arquivo é reconhecida (para não ser confundida com o endereço fixo) e guardada, mas não aparece em nenhuma tela.
+- Arquivo com várias abas: todas as abas com código e endereço fixo são lidas (ex.: CONTROLADO, RUA 1, RUA 2, RUA 3). Vínculos repetidos em outra aba entram uma vez. Abas sem essas colunas são ignoradas e listadas. Linhas de título, como “NOVOS ENDEREÇOS”, são ignoradas.
+- O cadastro só muda por edição, importação explícita (mesclar ou substituir) ou restauração de backup. Ele **não** muda ao importar estoque.
+- **Produto incorreto no fixo**: há produto com saldo diferente do esperado. A tela mostra o endereço, os produtos encontrados (registros repetidos somados), o produto esperado, se ele está ausente ou também presente, e **todas as localizações do código esperado em sequência 1 com saldo positivo**, com a quantidade de cada uma. Outras sequências nunca entram nessa lista. Se não houver nenhuma, isso é informado.
+- **Endereço fixo vazio**: nenhum produto no fixo. O sistema mostra **onde pegar o produto**, sempre com o **lote** e a sequência:
+  1. o produto correto em **sequência 1**, preferindo um local nas alturas 05/06 (que também precisa descer), depois a mesma rua e a posição mais próxima;
+  2. sem sequência 1 em outro local, o produto correto na **menor sequência disponível** (2, depois 3, 4…);
+  3. sem o produto em nenhum local, **outro produto em sequência 1 nas alturas 05/06**, de preferência um **palete fechado**, para ocupar o fixo **temporariamente** até o produto correto voltar. Cada local é sugerido para um único fixo, e a área de controlados só recebe produto controlado (e vice-versa).
+
+  Outro endereço fixo do mesmo produto nunca é usado como origem. “Pegar em” mostra endereço, quantidade, sequência e lote (sem o código; no temporário, o nome do outro produto). “Outros locais do produto do fixo” lista os demais locais em **sequência 1**; se não houver nenhum, somente os de **sequência 2** — agrupados por lote, com o lote escrito uma vez e cada endereço separado.
+- Na página de endereços fixos, os alertas ficam em destaque: **outro produto no fixo** em vermelho cheio e **fixo vazio** em laranja cheio; os quadros do topo e o filtro “Mostrar” exibem só os fixos com alerta, só vazios, só outro produto ou só corretos.
+- A página de endereços fixos mostra o **mapa do pulmão completo** (todas as alturas) **só das ruas que têm endereço fixo**, com destaque nos fixos, coloridos pela situação: correto, vazio (com o local de onde pegar) e outro produto. Os demais endereços aparecem esmaecidos.
+- **Fixos sem produto correto**: fixos válidos onde o produto esperado não tem saldo.
+
+## Fora do endereço correto
+Cada tipo é listado separadamente: produto incorreto no fixo e controlado fora da área. A irregularidade de sequência tem página própria.
+
+## Lotes em vários endereços
+Agrupa por código, **lote, validade e sequência**: só esses são os mesmos produtos. Mostra os grupos com saldo em **mais de um endereço distinto**; várias linhas no mesmo endereço contam como um endereço. Quando o produto tem endereço fixo, a tela avisa e mostra o fixo. O cálculo é refeito a cada importação.
+
+## Validades
+Considera produtos com saldo positivo **vencidos** ou com vencimento em até **14 meses de calendário**, contados a partir de hoje. O cálculo de meses trata viradas de mês e de ano, inclusive fim de mês e ano bissexto.
+
+## Importação (`frontend/js/import/`)
+- Cada relatório confirmado **substitui integralmente** o estoque. A gravação é **atômica**: uma única transação do IndexedDB, então uma falha mantém o estoque anterior.
+- **Avaliador de Sequência**: usa a aba detalhada “Base de Dados” e ignora as abas de resumo. Só o setor **PULMAO** compõe o pulmão. As linhas de FLOWRACK, SEGREGADO e STAGING e as linhas de catálogo sem endereço e sem saldo são contadas e mostradas na revisão, nunca descartadas em silêncio.
+- **PDF “WMS: Lote e Validade dos Produtos”**: PRODUTO vai para código, DESCRIÇÃO para nome, FORNECEDOR para fornecedor, ENDEREÇO para endereço do pulmão, ESTOQUE para quantidade, LOTE para lote e VALIDADE para validade. “ENDEREÇO DE LINHA” e “MOTIVO SEGREGADO” não são usados.
+- Linhas com erro aparecem com o número da linha, o motivo e os dados. Só são desconsideradas por **escolha explícita e confirmação**, e ficam registradas no histórico. Cancelar não altera nada. Uma importação sem registros válidos é bloqueada.
+- Cabeçalhos repetidos, rodapés e totais são reconhecidos e não contam como erro.
+
+## Sugestões de organização (`frontend/js/domain/suggestions.js`)
+- Prioridade máxima: **palete fechado em altura irregular** (sequência 1 em 05/06 ou sequência 5+ baixa).
+- Depois, **sequência 1 nas alturas 05/06**, para descer a 00–04. Quando o produto tem endereço fixo vazio, o destino é esse fixo.
+- Depois vêm **abastecer endereço fixo vazio** (pela ordem acima, inclusive o temporário), controlado fora da área, liberar endereço fixo e sequência 5+ abaixo da altura permitida.
+- Destinos possíveis: só endereços do mapa, vazios no último relatório e na altura permitida para a sequência. O destino respeita o vínculo fixo: um fixo só recebe o próprio produto, que tem preferência. A área de controlados fica reservada aos produtos controlados. Cada destino é sugerido uma única vez.
+
+## Dashboard
+Além dos indicadores, mostra o gráfico **Endereços do pulmão** (total, ocupados e vazios, nas mesmas cores do mapa), **fixos abastecidos com produto incorreto**, **palete fechado em altura irregular**, **sequência 1 em altura irregular** e o gráfico **Em qual altura está cada sequência**: uma barra por sequência (1 a 5 e 6 ou mais) dividida em alturas baixas (00–02), médias (03–04) e altas (05–06), com a altura mais comum e o total. A tabela detalhada por altura fica em “Ver tabela detalhada por altura”.
+
+## Mapa do pulmão
+**Cores padrão** — as mesmas em todos os mapas (mapa do pulmão, vazios, endereços fixos e controlados), escolhidas para não se confundirem (inclusive para daltonismo), e sempre com texto ou ícone:
+
+| Situação | Cor |
+|---|---|
+| Ocupado (2 ou mais produtos) | azul |
+| ▣ Palete fechado (1 produto) | magenta |
+| ⚠ Com alerta (outro produto no fixo, sequência irregular, controlado fora da área) | vermelho |
+| ★ Endereço fixo vazio | verde (igual ao vazio), com o texto “Fixo vazio” e a borda preta de fixo |
+| Vazio | verde, com o texto “vazio” |
+| ★ Endereço fixo | borda preta grossa |
+| Área de controlados | faixa verde-petróleo à esquerda |
+
+Quando há mais de uma situação, vale: alerta > palete fechado > ocupado > vazio (fixo ou não). Nos mapas com destaque, os demais endereços ficam em cinza.
+
+A rua central é um corredor **cinza médio** com faixa branca, separando os lados ímpar e par. Cada endereço ocupado mostra **quantos produtos** tem e o **total de unidades**; o código aparece ao abrir o endereço. Endereços com alerta têm borda vermelha dupla e cabeçalho vermelho.
+
+Em todos os mapas com destaque (vazios, fixos, controlados, filtros do mapa geral), aparece o **mapa geral** com os endereços desejados em destaque e os demais esmaecidos, e **só as ruas relacionadas** são exibidas.
+
+## Controlados (página)
+Mostra **somente produtos controlados**: controlados na área, controlados fora da área e todos os controlados. O mapa destaca os endereços com produto controlado e os vazios da área de controlados; cada endereço mostra só os controlados (quantidade de produtos e unidades).
+
+## Filtros de sequência
+O filtro de sequência das tabelas lista cada sequência presente (somente a 1, somente a 2…), “Da 4 para cima (4 ou maior)” e “Todas as sequências”. O mapa do pulmão também tem “4 ou maior”.
+
+## Endereços vazios
+A página mostra a quantidade de vazios por altura e uma tabela de vazios por rua × altura, com totais. Ao escolher uma rua, os números passam a ser só daquela rua. A categoria escolhida nos indicadores (controlados, fixos, demais) também filtra esses números.
+Altura que não existe na rua (nenhum endereço cadastrado no mapa naquela rua e altura) aparece com **X** na tabela, em vez de 0, e não aparece nos quadros por altura da rua escolhida.
+
+## Histórico de importações
+O painel **Última importação** (data, arquivo, usuário, registros aplicados e linhas desconsideradas) fica no Histórico de importações.
+
+## Impressão
+Tabelas são impressas em **A4 retrato**, com as colunas ajustadas ao conteúdo e o nome do produto (coluna **Produto**) com largura mínima, quebrando somente entre palavras. A tela **Produtos** mostra apenas linhas com saldo.
+Toda página tem o botão **🖨 Imprimir página**. Ele imprime, ou salva em PDF, os indicadores, mapas e cartões da página e **todas as linhas** de cada tabela com os filtros aplicados, sem paginação. Cada tabela também tem o próprio botão Imprimir, e a janela de um endereço também pode ser impressa.
